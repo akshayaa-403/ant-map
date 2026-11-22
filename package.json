@@ -2,14 +2,17 @@
   "name": "anttodo",
   "version": "1.0.0",
   "private": true,
-  "description": "Ant Colony Optimization visualizer that finds the best order for your tasks. Single self-contained index.html, no build step.",
+  "description": "Mumbai, Bengaluru and Delhi: current, projected-future and Ant Colony Optimization rail networks on one map, scored with the Tero et al. 2010 metrics.",
   "keywords": [
     "ant-colony-optimization",
     "aco",
-    "tsp",
-    "scheduling",
-    "visualization",
-    "canvas"
+    "network-design",
+    "physarum",
+    "openstreetmap",
+    "leaflet",
+    "mumbai",
+    "bengaluru",
+    "delhi"
   ],
   "license": "MIT",
   "homepage": "https://akshayaa-403.github.io/anttodo/",
@@ -19,7 +22,8 @@
   },
   "scripts": {
     "test": "node test/run.js",
-    "start": "python -m http.server 8000"
+    "start": "python -m http.server 8000",
+    "snapshot": "node tools/snapshot.js"
   },
   "engines": {
     "node": ">=16"

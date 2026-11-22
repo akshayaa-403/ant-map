@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 'use strict';
-/* Runs every suite against the engine extracted from ../index.html.
+/* Runs every suite against ../engine.js.
    Usage: node test/run.js   (no dependencies required) */
 const { execFileSync } = require('child_process');
 const path = require('path');
 
-const suites = ['engine.test.js', 'ui.test.js'];
+const suites = ['engine.test.js'];
 let failed = 0;
 
 for (const s of suites) {

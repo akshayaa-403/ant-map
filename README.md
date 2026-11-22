@@ -1,161 +1,111 @@
-# 🐜 Ants Solve Your To-Do List
+# Ant Colony City Networks
 
-> Watch a colony of virtual ants find the best order for your tasks, using Ant Colony Optimization.
+> Mumbai, Bengaluru and Delhi on one map: the rail network today, the projected future network, and a network designed by Ant Colony Optimization. All three are scored with the metrics from Tero et al. (2010), the slime-mould study of the Tokyo rail network.
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Visit-brightgreen)](https://akshayaa-403.github.io/anttodo/)
 ![License](https://img.shields.io/badge/License-MIT-blue)
-![Dependencies](https://img.shields.io/badge/dependencies-none-success)
-
-An interactive visualizer that applies **Ant Colony Optimization** to task ordering. Ants crawl between your tasks, lay pheromone trails on the routes that work well, and converge on an optimal ordering in real time. Pure HTML, CSS and JavaScript in a single file — no build step, no dependencies.
 
 **[▶ Try it live](https://akshayaa-403.github.io/anttodo/)**
 
 ---
 
-## Two modes, one colony
+## The three maps
 
-The app ships with two problem formulations that share the same ACO engine. This distinction is the point of the project, so it's worth being precise about it.
+All three layers can be shown at once. The layer control on the map turns each one on or off.
 
-### 📍 Errand Mode — a literal Traveling Salesman Problem
+| Layer | What it shows | Source |
+|---|---|---|
+| **Current map** | Rail, metro and monorail in service, plus motorway, trunk and primary roads | OpenStreetMap via Overpass, fetched live |
+| **Projected future** | Rail and major roads tagged `construction` (solid) or `proposed` (dashed) | OpenStreetMap via Overpass, fetched live |
+| **ACO-optimised** | A network between localities designed by a MAX-MIN Ant System | Computed in your browser |
+| Housing | Residential land use | OpenStreetMap |
+| Live traffic | Real-time traffic flow, only if you paste a TomTom key | TomTom traffic tiles; the key stays in your browser |
 
-Tasks are **real places** with latitude and longitude. Distance is genuine haversine kilometres, the heuristic is `η = 1/km`, and the tour is **closed** (it returns home). This is textbook TSP, and the answer is objectively verifiable — a shorter route really is shorter.
+## The paper, and what is borrowed from it
 
-### 🧠 Focus Mode — task sequencing
+[Tero et al. 2010, *Rules for biologically inspired adaptive network design*, Science 327:439](https://doi.org/10.1126/science.1177894) placed oat flakes like the 36 cities around Tokyo. They let the slime mould *Physarum polycephalum* connect them, using light to keep it off mountains, sea and lakes. The resulting network matched the real rail system on cost, efficiency and fault tolerance.
 
-Here the colony optimizes the **order** of a workday against a cost function built from things that actually matter:
+The paper used a slime mould, not ants. This project borrows three things from it:
 
-| Term                            | What it penalizes                                     |
-| ------------------------------- | ----------------------------------------------------- |
-| **Deadline pressure**     | Finishing a task after it was due, scaled by priority |
-| **Priority inversion**    | Urgent work sitting late in the day                   |
-| **Context switching**     | Bouncing between categories (work → home → work)    |
-| **Cognitive-load timing** | Demanding work scheduled when energy has decayed      |
+- **Metrics.** Every network is scored the same way, on the same set of localities:
+  - **TL/MST**: total length divided by the length of the minimum spanning tree (cost).
+  - **MD/MST**: mean network distance between localities, divided by the MST's (lower is more efficient).
+  - **FT**: the share of single-link failures that leave the network connected (fault tolerance).
+  - **α = FT ÷ TL/MST**: benefit per unit of cost.
+  - Tokyo's published values are shown alongside for comparison (rail: TL/MST ≈ 1.8, MD/MST ≈ 0.85).
+- **Terrain.** Links that cross water cost (1 + λ)× their length. This plays the role of Tero's light.
+- **Flow reinforcement.** The pheromone deposit is scaled by a sigmoid of how much each link is used, like the paper's `f(Q) = Q^γ/(1+Q^γ)`.
 
-Each term has a slider, so you can decide what "better" means. Set one to zero to ignore it.
+## How the colony designs a network
 
-### Why not just scatter tasks randomly and call it TSP?
+1. **Localities.** OSM suburb and neighbourhood points are clustered into 20–60 localities with k-means. Each locality is weighted by the residential land nearest to it.
+2. **Candidate links.** Each locality is linked to its 5 nearest neighbours. The minimum spanning tree is added so the graph is always connected.
+3. **Ant walks.** Each iteration, ants travel between origin–destination pairs drawn from a gravity model (`w_o·w_d / d^1.5`). They choose links by pheromone and by distance to the destination.
+4. **Network and score.** The union of the ant paths, repaired to span every locality, is the candidate network. It is scored as `J = TL/MST + κ·MD/MST − φ·FT`.
+5. **Pheromone update.** MAX-MIN Ant System rules (Stützle & Hoos 2000):
+   - the pheromone bounds follow the best score found so far;
+   - every 10th iteration, the best-so-far network deposits;
+   - pheromone resets when the search stalls.
 
-Because the answer would be meaningless. A common way to build this kind of demo is to place tasks at random 2D coordinates and find the shortest tour — it animates beautifully, but the "optimal" order is optimal only with respect to coordinates you invented. Reload the page, get new coordinates, get a different answer.
+κ plays the role of Tero's flow strength `I₀`. With κ = φ = 0 the colony converges to the MST. Raising κ buys loops and shorter trips at extra cost. Each run uses several random seeds, and the scores are reported as mean ± sd.
 
-Focus Mode avoids this by optimizing against a cost function with real semantics. Errand Mode keeps the honest TSP claim by using real geography. Nothing here is a made-up distance.
+**Current** and **Future** are scored on the same localities. A link counts as served when existing rail (or existing plus planned rail) runs within 0.75 km along at least 80% of its length.
 
-**Dependencies apply to Focus Mode only.** A closed TSP tour has no start and no direction, so "X before Y" is undefined in a cycle. The constraint panel is disabled in Errand Mode rather than pretending otherwise.
+## Limitations
 
----
-
-## Features
-
-- **Two visualizations** — watch individual ants crawl, or view the aggregate pheromone field as a weighted graph. Or both at once.
-- **Live convergence chart** — best cost per iteration, so you can see the colony actually learning rather than take it on faith.
-- **Full parameter control** — ants per iteration, iterations, α, β, ρ, q₀, animation speed, and 2-opt on/off.
-- **Task dependencies** — declare "X must precede Y". Cycles are rejected before they can break the solver.
-- **Before & after comparison** — your original order beside the optimized one, with a computed schedule and missed deadlines flagged.
-- **Plain-English reasoning** — explains *why* the new order is better, derived from the actual objective terms rather than canned text.
-- **Adjustable objective weights** — tune what the colony optimizes for.
-- **Light and dark themes**, responsive layout, accessible controls.
-
----
+- **"Real time"** means live OpenStreetMap data, cached for 24 h, plus TomTom traffic if you add a key. There is no keyless road-speed source.
+- **"Future"** is only as current as OSM mappers keep the `construction` and `proposed` tags. No official machine-readable feed of Indian infrastructure plans exists, and RERA housing registries have no API.
+- **Population.** OSM localities carry no population figures, so demand is weighted by residential land area. It is a proxy.
+- **Water penalty.** Existing bridges and sea links are not exempted from it yet.
+- **MD for current and future rail** only covers the locality pairs that rail actually connects. The Reach column shows how many pairs that is.
+- **Prior work.** No Physarum or ACO network-design study of these three cities exists. Adamatzky's 14-region motorway series does not include India.
 
 ## Running locally
 
-No build process, no package manager, no dependencies.
+No build step. Leaflet loads from a CDN.
 
 ```bash
 git clone https://github.com/akshayaa-403/anttodo.git
 cd anttodo
+python -m http.server 8000   # then open http://localhost:8000
 ```
 
-Then just open `index.html` in your browser — that's it.
-
-Or serve it over HTTP:
+Overpass is a shared free service and is sometimes overloaded. To keep the map working when it is down, save offline snapshots (Node 18+):
 
 ```bash
-python -m http.server 8000
-# visit http://localhost:8000
+npm run snapshot              # all three cities → data/<city>.json
+node tools/snapshot.js delhi  # one city
 ```
 
-### Running the tests
+The page tries, in order:
+1. your browser cache;
+2. Overpass, with retries and a mirror;
+3. `data/<city>.json`.
 
-```bash
-node test/run.js     # or: npm test
-```
-
-### Deploying
-
-Push to `main` and enable **Settings → Pages → Deploy from a branch → `main` / `/ (root)`**. Because `index.html` sits at the repository root and makes no external requests, it works on GitHub Pages as-is.
-
----
-
-## How the algorithm works
-
-Each ant builds one complete ordering. At each step it picks the next task with probability
-
-$$
-P(i \to j) = \frac{[\tau_{ij}]^{\alpha} \cdot [\eta_{ij}]^{\beta}}{\sum_{l \in \text{allowed}} [\tau_{il}]^{\alpha} \cdot [\eta_{il}]^{\beta}}
-$$
-
-where **τ** is the pheromone deposited by previous ants, and **η** is the heuristic desirability of stepping from *i* to *j*. After every iteration, all trails evaporate by a factor of **ρ**, then the best-so-far ordering deposits `1/cost` on each of its edges. Good edges compound; bad ones fade.
-
-### Parameters
-
-| Symbol        | Meaning          | Effect                                                                                    |
-| ------------- | ---------------- | ----------------------------------------------------------------------------------------- |
-| **α**  | Pheromone weight | High α = ants trust the colony's memory, converging faster but risking premature lock-in |
-| **β**  | Heuristic weight | High β = ants act greedily on local cost, exploring less                                 |
-| **ρ**  | Evaporation rate | High ρ = trails fade fast, keeping exploration alive but forgetting good routes          |
-| **q₀** | Greediness       | Probability an ant takes the best-looking edge outright instead of sampling               |
-
-### Implementation notes
-
-Two details matter for correctness, and both are easy to get wrong:
-
-**Max-Min Ant System.** Pheromone is clamped to `[τmin, τmax]`, with `τmax` tied to the current best cost. Without bounds, a single early trail compounds without limit and the colony stalls on the first decent answer it finds — the classic failure mode of naive ACO. Deposit comes from the global best only.
-
-**Dependency-aware construction and 2-opt.** Ants only ever consider tasks whose prerequisites are already placed, so **every** solution is feasible by construction rather than repaired afterwards. The 2-opt local search re-validates the partial order before accepting any segment reversal, since reversing a segment can invert a dependency. Constraints are checked for cycles with Kahn's algorithm before being accepted.
-
-The random number generator is a seeded `mulberry32`, so a given configuration reproduces exactly.
-
----
-
-## Verification
-
-The engine is covered by **104 assertions** across two suites, run headlessly in Node against the code **extracted from `index.html` itself** — so the tests exercise what actually ships, not a copy that might drift.
+## Tests
 
 ```bash
 npm test             # or: node test/run.js — no dependencies needed
 ```
 
-CI runs these on every push and PR, plus a lint step that fails the build if merge-conflict markers reach a tracked file.
+`test/engine.test.js` loads `engine.js`, the exact file the page runs. It covers:
+- geometry: haversine, water crossings, rail coverage;
+- OSM tag classification;
+- the Tero metrics on graphs with known answers;
+- the ACO: it connects every pair, beats the MST on its objective, is deterministic for a seed, converges to the MST at κ = φ = 0, and gains fault tolerance as κ rises.
 
-`test/engine.test.js` covers the algorithm; `test/ui.test.js` boots the entire page script against a stub DOM and drives the real event handlers, so wiring bugs surface too. They check, among other things:
+CI (`.github/workflows/test.yml`) runs these on pushes and pull requests to `main`, and on manual runs, plus a step that fails the build if merge-conflict markers reach a tracked `.md`, `.html`, `.js`, `.json` or `.yml` file.
 
-- The colony finds the **known-optimal** tour on a square where the answer is provable by hand.
-- It beats **best-of-500 random sampling** on larger instances.
-- Best-so-far cost is **monotonically non-increasing** (a convergence guarantee).
-- **Every ant in every iteration** respects every dependency — not just the final answer.
-- Pheromone stays **finite and within `[τmin, τmax]`** after 150 iterations.
-- Degenerate inputs don't crash: zero tasks, one task, identical coordinates, all weights zero, `α=β=0`, `ρ=0.9`, `q₀=1`, fully-chained dependencies.
-- Task names are **HTML-escaped** (no XSS via a task title).
-- Identical seeds reproduce identical results.
+## References
 
-On the bundled sample day, Focus Mode improves the entered order by ~25% and rescues a missed deadline.
+- Tero A, et al. (2010). Rules for biologically inspired adaptive network design. *Science* 327:439–442. [doi:10.1126/science.1177894](https://doi.org/10.1126/science.1177894)
+- Stützle T, Hoos HH (2000). MAX–MIN Ant System. *Future Generation Computer Systems* 16:889–914. [doi:10.1016/S0167-739X(00)00043-1](https://doi.org/10.1016/S0167-739X(00)00043-1)
+- Adamatzky A, Jones J (2010). Road planning with slime mould. *IJBC* 20:3065–3084. [doi:10.1142/S0218127410027568](https://doi.org/10.1142/S0218127410027568)
+- Adamatzky A, et al. (2013). Are motorways rational from slime mould's point of view? *IJPEDS* 28:230–248. [doi:10.1080/17445760.2012.685884](https://doi.org/10.1080/17445760.2012.685884)
+- Zhang X, et al. (2015). A biologically inspired network design model. *Scientific Reports* 5:10794. [doi:10.1038/srep10794](https://doi.org/10.1038/srep10794)
 
----
-
-## Educational context
-
-This project demonstrates:
-
-- **Swarm intelligence** and emergent collective behaviour
-- **Metaheuristic optimization** and its failure modes
-- **Constraint handling** in permutation problems
-- **Interactive visualization** of an algorithm's internal state
-- **Real-time canvas rendering** and animation
-- **Responsive web design** principles
-- **Modern JavaScript** (ES6+, classes, typed arrays, closures)
-
-Most importantly, it demonstrates the practice of **choosing an objective function that means something**. The gap between Focus Mode and a random-coordinate demo is the difference between optimization and decoration.
+Map data © OpenStreetMap contributors (ODbL).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)

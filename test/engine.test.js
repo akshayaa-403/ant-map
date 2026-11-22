@@ -1,168 +1,77 @@
 'use strict';
-/* Extract the engine from index.html and run equivalence + invariant tests.
-   This guarantees the shipped code, not just the scratch copy, is correct. */
-const fs = require('fs');
-const path = require('path');
-
-const html = fs.readFileSync(
-  path.join(__dirname, '..', 'index.html'), 'utf8');
-
-// Pull the single <script> body
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) { console.error('no script found'); process.exit(1); }
-let src = m[1];
-
-// Stub out the DOM so the engine portion evaluates. We cut everything from the
-// APP STATE marker onward, keeping only pure logic.
-// Match on the marker alone, tolerating CRLF/LF and banner-width changes.
-const cutMatch = /\/\*\s*=+\s*APP STATE/.exec(src);
-if (!cutMatch) { console.error('APP STATE marker not found'); process.exit(1); }
-src = src.slice(0, cutMatch.index);
-
-src += `
-module.exports = { ACO, makeErrandModel, makeFocusModel, topoOrder, hasCycle,
-                   haversine, mulberry32, buildPredMap, clamp, fmtHM, CATS,
-                   sampleFocus, sampleErrand };
-`;
-
-const tmp = path.join(__dirname, '_inpage.tmp.js');
-fs.writeFileSync(tmp, src);
-const P = require(tmp);
+/* Tests for engine.js (the exact file index.html loads). No dependencies. */
+const E = require('../engine.js');
 
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => c
   ? (pass++, console.log('  PASS  ' + n))
   : (fail++, console.log('  FAIL  ' + n + ' ' + x));
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
-console.log('\n=== in-page engine: structural ===');
-ok('ACO class exported', typeof P.ACO === 'function');
-ok('both models exported', typeof P.makeErrandModel === 'function' && typeof P.makeFocusModel === 'function');
-ok('sample data present', P.sampleFocus().length === 10 && P.sampleErrand().length === 8);
+console.log('\n=== geometry ===');
+ok('haversine Mumbai–Delhi ≈ 1150 km', near(E.hav([19.076, 72.8777], [28.6139, 77.209]), 1150, 15));
+ok('polyArea of ~1 km square ≈ 1 km²', near(E.polyArea([[0, 0], [0, 0.008983], [0.009044, 0.008983], [0.009044, 0], [0, 0]], 0), 1, 0.02));
+const lat0 = 19;
+const wall = new E.SegGrid([[[19.0, 72.90], [19.1, 72.90]]], lat0);
+ok('edge crossing a line counts 1', wall.crossings([19.05, 72.85], [19.05, 72.95]) === 1);
+ok('edge parallel to a line counts 0', wall.crossings([19.0, 72.85], [19.1, 72.85]) === 0);
+ok('edge along a line is fully served', E.servedFraction([19.0, 72.9], [19.1, 72.9], wall) === 1);
+ok('edge 5 km away is not served', E.servedFraction([19.0, 72.95], [19.1, 72.95], wall) === 0);
 
-console.log('\n=== in-page engine: cycle detection ===');
-ok('3-cycle caught', P.hasCycle(3, [[0,1],[1,2],[2,0]]));
-ok('chain fine', !P.hasCycle(3, [[0,1],[1,2]]));
-ok('self-loop not a cycle', !P.hasCycle(2, [[0,0]]));
+console.log('\n=== classify ===');
+const way = (tags, g) => ({ type: 'way', tags, geometry: g.map(([lat, lon]) => ({ lat, lon })) });
+const L2 = [[19, 72.8], [19.01, 72.81]];
+const SQ = [[19, 72.8], [19, 72.81], [19.01, 72.81], [19, 72.8]];
+const c = E.classify([
+  way({ railway: 'subway', name: 'Line 1' }, L2),
+  way({ railway: 'rail', service: 'yard' }, L2),
+  way({ railway: 'construction', construction: 'subway', name: 'Line 4' }, L2),
+  way({ railway: 'proposed', proposed: 'tram' }, L2),
+  way({ highway: 'trunk' }, L2),
+  way({ highway: 'construction', construction: 'residential' }, L2),
+  way({ highway: 'proposed', proposed: 'motorway' }, L2),
+  way({ landuse: 'residential' }, SQ),
+  way({ natural: 'coastline' }, L2),
+  { type: 'node', lat: 19, lon: 72.8, tags: { place: 'suburb', name: 'Bandra' } },
+]);
+ok('in-service rail kept, yard dropped', c.rail.length === 1 && c.rail[0].name === 'Line 1');
+ok('rail under construction kept with status', c.railFuture.length === 1 && c.railFuture[0].status === 'construction');
+ok('minor road construction dropped, proposed motorway kept', c.roadsFuture.length === 1 && c.roadsFuture[0].status === 'proposed');
+ok('roads, housing, barriers, places', c.roads.length === 1 && c.housing.length === 1 && c.barriers.length === 1 && c.places[0].name === 'Bandra');
+ok('query embeds bbox', E.overpassQuery(E.CITIES.delhi.bbox).includes('28.4046,76.8388,28.8834,77.3453'));
 
-console.log('\n=== in-page engine: errand = known optimum ===');
-{
-  const t = [
-    { lat:0, lon:0 }, { lat:0, lon:0.1 }, { lat:0.1, lon:0.1 }, { lat:0.1, lon:0 },
-  ];
-  const mo = P.makeErrandModel(t);
-  const perim = mo.cost([0,1,2,3]), cross = mo.cost([0,2,1,3]);
-  ok('perimeter < crossing', perim < cross);
-  const a = new P.ACO({ n:4, model:mo, nAnts:10, seed:7 });
-  for (let i=0;i<30;i++) a.step();
-  ok('ACO reaches optimum', Math.abs(a.bestCost - perim) < 1e-6,
-     `got ${a.bestCost.toFixed(4)} want ${perim.toFixed(4)}`);
-  ok('closed tour flag set', mo.closed === true);
-}
+console.log('\n=== graphs & Tero metrics ===');
+const lineEdges = [0, 1, 2].map((i) => ({ a: i, b: i + 1, len: 1, cost: 1 }));
+ok('path graph: every link is a bridge (FT 0)', E.evaluate(4, lineEdges, [0, 1, 2]).FT === 0);
+const ring = lineEdges.concat([{ a: 3, b: 0, len: 1, cost: 1 }]);
+const mr = E.evaluate(4, ring, [0, 1, 2, 3]);
+ok('ring: no bridges (FT 1)', mr.FT === 1 && E.countBridges(4, ring, [0, 1, 2, 3]) === 0);
+ok('ring MD = mean of 1,1,1,1,2,2 = 4/3', near(mr.MD, 4 / 3, 1e-9));
+ok('disconnected: reach < 1', E.evaluate(4, ring, [0, 2]).reach < 1);
+const n1 = E.normalize(mr, E.evaluate(4, ring, [0, 1, 2]));
+ok('normalize: TL ratio and alpha', near(n1.TLr, 4 / 3, 1e-9) && near(n1.alpha, 0.75, 1e-9));
 
-console.log('\n=== in-page engine: beats random on real sample ===');
-{
-  const tasks = P.sampleErrand();
-  const mo = P.makeErrandModel(tasks);
-  const rnd = P.mulberry32(4242);
-  let rb = Infinity;
-  for (let k=0;k<500;k++){
-    const p=[...tasks.keys()];
-    for(let i=p.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[p[i],p[j]]=[p[j],p[i]];}
-    rb=Math.min(rb,mo.cost(p));
-  }
-  const a=new P.ACO({n:tasks.length,model:mo,nAnts:20,seed:5});
-  for(let i=0;i<80;i++)a.step();
-  ok('ACO <= best-of-500 random on sample errands', a.bestCost <= rb + 1e-9,
-     `aco=${a.bestCost.toFixed(3)} rand=${rb.toFixed(3)}`);
-  console.log(`        (aco ${a.bestCost.toFixed(2)}km vs random ${rb.toFixed(2)}km)`);
-}
+// 6×6 synthetic grid city, 1.1 km spacing, uniform housing
+const rng = E.mulberry32(3);
+const places = [];
+for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) places.push({ lat: 19 + i * 0.01 + rng() * 1e-4, lon: 72.8 + j * 0.01, name: `P${i}${j}` });
+const city = { places, housing: [], barriers: [[[18.9, 72.825], [19.2, 72.825]]].map((g) => ({ g, closed: false })),
+  rail: [{ g: [[19, 72.8], [19.05, 72.8]] }], railFuture: [{ g: [[19, 72.81], [19.05, 72.81]] }] };
+const model = E.buildModel(city, { k: 36, lambda: 4 });
+ok('candidate graph spans all nodes', E.kruskal(36, model.edges).length === 35);
+ok('water-crossing edges are penalised', model.edges.some((e) => e.water && e.cost === e.len * 5) && model.edges.some((e) => !e.water && e.cost === e.len));
+ok('current rail serves edges; future adds more', model.current.length > 0 && model.future.length > model.current.length);
 
-console.log('\n=== in-page engine: focus improves the real sample day ===');
-{
-  const tasks = P.sampleFocus();
-  const W = { deadline:1, priority:1, context:1, energy:1 };
-  const mo = P.makeFocusModel(tasks, W);
-  const orig = tasks.map((_,i)=>i);
-  const a = new P.ACO({ n:tasks.length, model:mo, nAnts:20, seed:1337 });
-  for(let i=0;i<100;i++) a.step();
-  const cB = mo.cost(orig), cA = a.bestCost;
-  ok('optimized beats entered order', cA < cB, `before=${cB.toFixed(2)} after=${cA.toFixed(2)}`);
-  const sB = mo.schedule(orig), sA = mo.schedule(a.best);
-  const lb = sB.filter(x=>x.late).length, la = sA.filter(x=>x.late).length;
-  ok('deadline misses not increased', la <= lb, `before=${lb} after=${la}`);
-  console.log(`        (cost ${cB.toFixed(1)} -> ${cA.toFixed(1)}, ${(100*(cB-cA)/cB).toFixed(1)}% better; late ${lb} -> ${la})`);
-  ok('schedule() returns one row per task', sA.length === tasks.length);
-  ok('breakdown() has all four terms', ['deadline','priority','context','energy']
-      .every(k => typeof mo.breakdown(orig)[k] === 'number'));
-}
+console.log('\n=== ACO ===');
+const run = (o) => new E.NetworkACO(model.nodes, model.edges, { seed: 5, ...o }).run(80);
+const a = run({});
+ok('ACO network connects every pair', a.bestM.reach === 1);
+ok('ACO beats or matches MST on its objective', a.bestJ <= 1 + 2 * 1 - 0 + 1e-9, `J=${a.bestJ}`);
+ok('ACO MD shorter than MST MD', a.bestM.MD < a.mst.MD);
+ok('deterministic for a seed', run({}).bestJ === a.bestJ);
+const lean = run({ kappa: 0, phi: 0 });
+ok('kappa=phi=0 converges near the MST cost', lean.bestM.TL / lean.mst.TL < 1.15, `TLr=${(lean.bestM.TL / lean.mst.TL).toFixed(3)}`);
+ok('higher kappa buys more loops (FT up)', run({ kappa: 5 }).bestM.FT >= lean.bestM.FT);
 
-console.log('\n=== in-page engine: dependencies never violated ===');
-{
-  const tasks = P.sampleFocus();
-  const deps = [[2,1],[1,3],[5,7],[0,9]];   // standup->emails->review, grocery->mealprep, report->backlog
-  const mo = P.makeFocusModel(tasks, {deadline:1,priority:1,context:1,energy:1});
-  const a = new P.ACO({ n:tasks.length, model:mo, deps, nAnts:18, seed:88 });
-  let clean = true;
-  for(let it=0; it<40; it++){
-    a.step();
-    for(const ant of a.lastAnts){
-      const pos={}; ant.seq.forEach((t,i)=>pos[t]=i);
-      for(const [x,y] of deps) if(!(pos[x]<pos[y])) clean=false;
-      if(new Set(ant.seq).size !== tasks.length) clean=false;
-    }
-  }
-  ok('all ants across 40 iterations respected every constraint', clean);
-  const bp={}; a.best.forEach((t,i)=>bp[t]=i);
-  ok('best respects constraints', deps.every(([x,y])=>bp[x]<bp[y]));
-  ok('2-opt preserved feasibility', a.validOrder(a.best));
-}
-
-console.log('\n=== in-page engine: MMAS bounds + no blowup ===');
-{
-  const tasks=P.sampleFocus();
-  const a=new P.ACO({n:tasks.length,model:P.makeFocusModel(tasks,{deadline:1,priority:1,context:1,energy:1}),nAnts:20,seed:2});
-  for(let i=0;i<150;i++)a.step();
-  let inb=true, fin=true;
-  for(let i=0;i<a.n;i++)for(let j=0;j<a.n;j++){
-    if(i===j)continue;
-    const v=a.tau[i][j];
-    if(!isFinite(v))fin=false;
-    if(v>a.tauMax+1e-9||v<a.tauMin-1e-9)inb=false;
-  }
-  ok('pheromone finite after 150 iters', fin);
-  ok('pheromone clamped to [tauMin,tauMax]', inb);
-  let mono=true;
-  for(let i=1;i<a.history.length;i++) if(a.history[i]>a.history[i-1]+1e-12) mono=false;
-  ok('best-so-far never worsens', mono);
-}
-
-console.log('\n=== in-page engine: edge cases must not throw ===');
-const nt=(n,f)=>{try{f();ok(n,true);}catch(e){ok(n,false,`threw ${e.name}: ${e.message}`);}};
-nt('n=0', ()=>{const a=new P.ACO({n:0,model:P.makeErrandModel([]),nAnts:5,seed:1});a.step();});
-nt('n=1 errand', ()=>{const a=new P.ACO({n:1,model:P.makeErrandModel([{lat:1,lon:1}]),nAnts:5,seed:1});a.step();});
-nt('n=1 focus', ()=>{const a=new P.ACO({n:1,model:P.makeFocusModel([{category:'w',duration:30,priority:5,load:5,due:null}],{deadline:1,priority:1,context:1,energy:1}),nAnts:5,seed:1});a.step();});
-nt('n=2', ()=>{const a=new P.ACO({n:2,model:P.makeErrandModel([{lat:0,lon:0},{lat:1,lon:1}]),nAnts:5,seed:1});for(let i=0;i<5;i++)a.step();});
-nt('identical coords', ()=>{const t=Array.from({length:6},()=>({lat:5,lon:5}));const a=new P.ACO({n:6,model:P.makeErrandModel(t),nAnts:10,seed:2});for(let i=0;i<10;i++)a.step();});
-nt('all weights zero', ()=>{const t=P.sampleFocus();const a=new P.ACO({n:t.length,model:P.makeFocusModel(t,{deadline:0,priority:0,context:0,energy:0}),nAnts:10,seed:3});for(let i=0;i<10;i++)a.step();});
-nt('alpha=0 beta=0', ()=>{const t=P.sampleErrand();const a=new P.ACO({n:t.length,model:P.makeErrandModel(t),nAnts:10,alpha:0,beta:0,seed:4});for(let i=0;i<10;i++)a.step();});
-nt('rho=0.9 q0=1', ()=>{const t=P.sampleErrand();const a=new P.ACO({n:t.length,model:P.makeErrandModel(t),nAnts:10,rho:0.9,q0:1,seed:5});for(let i=0;i<10;i++)a.step();});
-nt('fully-chained deps (one legal order)', ()=>{
-  const t=P.sampleFocus();
-  const deps=[]; for(let i=0;i<t.length-1;i++)deps.push([i,i+1]);
-  const a=new P.ACO({n:t.length,model:P.makeFocusModel(t,{deadline:1,priority:1,context:1,energy:1}),deps,nAnts:8,seed:6});
-  for(let i=0;i<10;i++)a.step();
-  const want=t.map((_,i)=>i);
-  if(JSON.stringify(a.best)!==JSON.stringify(want)) throw new Error('got '+JSON.stringify(a.best));
-});
-nt('localSearch off', ()=>{const t=P.sampleErrand();const a=new P.ACO({n:t.length,model:P.makeErrandModel(t),nAnts:10,useLocalSearch:false,seed:7});for(let i=0;i<10;i++)a.step();});
-
-console.log('\n=== determinism ===');
-{
-  const t=P.sampleErrand();
-  const run=()=>{const a=new P.ACO({n:t.length,model:P.makeErrandModel(t),nAnts:12,seed:999});for(let i=0;i<25;i++)a.step();return a.bestCost;};
-  ok('same seed reproduces exactly', Math.abs(run()-run())<1e-12);
-}
-
-fs.unlinkSync(tmp);
-console.log(`\n${'='.repeat(50)}\nIN-PAGE ENGINE: ${pass} passed, ${fail} failed\n${'='.repeat(50)}`);
-process.exit(fail?1:0);
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
