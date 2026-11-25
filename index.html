@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ant Colony City Networks</title>
 <meta name="description" content="Mumbai, Bengaluru and Delhi: current rail network, projected future network, and an Ant Colony Optimization network, scored with the Tero et al. 2010 metrics.">
+<link rel="preload" href="data/mumbai.min.json" as="fetch" crossorigin>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root { --bg:#f7f7f5; --panel:#fff; --ink:#1d1d1f; --muted:#62656b; --line:#dfe0e3; --accent:#1a7f4b; }
@@ -59,6 +60,7 @@
     <button data-city="delhi">Delhi</button>
   </div>
   <p id="status" role="status" aria-live="polite"></p>
+  <p class="note"><span id="asOf"></span> <button id="refresh" disabled title="Query Overpass for the latest OpenStreetMap data">Refresh from OpenStreetMap</button></p>
 
   <h2>Layers</h2>
   <div class="legend">
@@ -66,6 +68,7 @@
     <div><span class="sw" style="background:#8a8f98"></span>Current: motorway, trunk, primary roads</div>
     <div><span class="sw" style="background:#e8590c"></span>Future: under construction (solid), proposed (dashed)</div>
     <div><span class="sw" style="background:#1a7f4b;height:5px"></span>ACO-optimised network (dots = localities sized by housing)</div>
+    <div><span class="sw" style="background:#b0479b;height:6px;opacity:.5"></span>Housing: residential land as equal-area circles (off by default)</div>
   </div>
   <p class="note">Use the layer control on the map to turn each layer on or off, or show them all at once.</p>
 
@@ -73,7 +76,8 @@
   <label class="row">Localities (nodes) <output id="kOut"></output><input id="k" type="range" min="20" max="60" step="5" value="40"></label>
   <label class="row">Efficiency weight κ (more loops) <output id="kappaOut"></output><input id="kappa" type="range" min="0" max="5" step="0.5" value="2"></label>
   <label class="row">Fault-tolerance weight φ <output id="phiOut"></output><input id="phi" type="range" min="0" max="3" step="0.25" value="1"></label>
-  <label class="row">Water-crossing penalty λ <output id="lambdaOut"></output><input id="lambda" type="range" min="0" max="10" step="1" value="4"></label>
+  <label class="row">Water penalty λ (extra km per km over water) <output id="lambdaOut"></output><input id="lambda" type="range" min="0" max="20" step="1" value="4"></label>
+  <label class="row">Commute share μ (homes→jobs trips) <output id="muOut"></output><input id="mu" type="range" min="0" max="1" step="0.1" value="0"></label>
   <label class="row">Iterations <output id="itOut"></output><input id="iters" type="range" min="50" max="400" step="50" value="200"></label>
   <label class="row">Random seeds (mean ± sd) <output id="seedsOut"></output><input id="seeds" type="range" min="1" max="5" step="1" value="3"></label>
   <button id="run" class="primary" disabled>Run colony</button>
@@ -81,11 +85,11 @@
   <h2>Network scores</h2>
   <div class="tbl">
     <table>
-      <thead><tr><th>Network</th><th title="Links between localities">Links</th><th title="Total length ÷ MST length (cost)">TL/MST</th><th title="Mean network distance ÷ MST's (lower is more efficient)">MD/MST</th><th title="Share of single-link failures that do not disconnect the network">FT</th><th title="FT ÷ TL/MST (benefit per cost)">α</th><th title="Share of locality pairs connected at all">Reach</th></tr></thead>
-      <tbody id="scores"><tr><td colspan="7" class="note">Pick a city, then run the colony.</td></tr></tbody>
+      <thead><tr><th>Network</th><th title="Links between localities">Links</th><th title="Total length ÷ MST length (cost)">TL/MST</th><th title="Mean network distance ÷ MST's (lower is more efficient)">MD/MST</th><th title="Share of single-link failures that do not disconnect the network">FT</th><th title="FT ÷ TL/MST (benefit per cost)">α</th><th title="Share of locality pairs connected at all">Reach</th><th title="Route factor: network distance ÷ straight-line distance, weighted by demand">RF</th><th title="Share of single-locality outages that leave the rest connected">FTn</th></tr></thead>
+      <tbody id="scores"><tr><td colspan="9" class="note">Pick a city, then run the colony.</td></tr></tbody>
     </table>
   </div>
-  <p class="note">Current and Future rows count a link between two localities when existing (or existing plus planned) rail runs along it. Their MD only covers the pairs that rail connects; see Reach.</p>
+  <p class="note">Current and Future rows count a link between two localities when existing (or existing plus planned) rail runs along it and both localities have a station within 2 km (line-only where OSM has no station data). Their MD only covers the pairs that rail connects; see Reach. RF and FTn are not in Tero et al., so Tokyo shows –.</p>
 
   <h2>Live traffic (optional)</h2>
   <p class="note">Paste a free <a href="https://developer.tomtom.com/" rel="noopener">TomTom</a> API key to add real-time traffic flow. The key is saved only in this browser.</p>
@@ -95,8 +99,8 @@
     <summary>About the method and sources</summary>
     <ul>
       <li><b>Tero et al. 2010</b> grew the slime mould <i>Physarum polycephalum</i> (not ants) between 36 oat flakes placed like Tokyo-area cities. Light was used to keep it off mountains, sea and lakes. Its network matched the real rail system for cost (TL/MST ≈ 1.8), efficiency (MD/MST ≈ 0.85) and fault tolerance. <a href="https://doi.org/10.1126/science.1177894" rel="noopener">doi:10.1126/science.1177894</a></li>
-      <li><b>Here</b> the network grows from a MAX-MIN Ant System (Stützle &amp; Hoos 2000) instead of the slime mould. Each round, ants travel between localities, with trips sampled by a gravity model on residential land. Tero's flow-reinforcement rule is borrowed as a sigmoid on how much each link is used. The union of the ant paths is scored as J = TL/MST + κ·MD/MST − φ·FT. Water crossings cost (1 + λ)× their length, which plays the role of Tero's light.</li>
-      <li><b>Data</b>: OpenStreetMap via the Overpass API, fetched live and cached for 24 h. "Future" means OSM ways tagged <code>construction</code> or <code>proposed</code>, which is only as current as OSM mappers keep it. Localities are clustered OSM suburb and neighbourhood points.</li>
+      <li><b>Here</b> the network grows from a MAX-MIN Ant System (Stützle &amp; Hoos 2000) instead of the slime mould. Each round, ants travel between localities, with trips sampled by a gravity model that mixes homes↔homes trips with homes→jobs trips (share μ; jobs = commercial, retail and industrial land). Tero's flow-reinforcement rule is borrowed as a sigmoid on how much each link is used. The union of the ant paths is scored as J = TL/MST + κ·MDw/MST − φ·FT, where MDw weights trips by demand. A link costs its length plus λ km per km over lakes or sea and λ·0.3 km per river crossing, which plays the role of Tero's light; crossings within 0.5 km of an existing road or rail bridge are free.</li>
+      <li><b>Data</b>: OpenStreetMap snapshots in <code>data/</code>, refreshed monthly by CI. <i>Refresh from OpenStreetMap</i> queries the Overpass API for the latest data and keeps it in this browser. "Future" means OSM ways tagged <code>construction</code> or <code>proposed</code>, which is only as current as OSM mappers keep it. Localities are clustered OSM suburb and neighbourhood points.</li>
       <li><b>Related</b>: Adamatzky &amp; Jones 2010, Road planning with slime mould, <a href="https://doi.org/10.1142/S0218127410027568" rel="noopener">IJBC 20:3065</a>. Adamatzky et al. 2013, Are motorways rational from slime mould's point of view?, <a href="https://doi.org/10.1080/17445760.2012.685884" rel="noopener">IJPEDS 28:230</a> (14 regions, India not included). Zhang et al. 2015, A biologically inspired network design model, <a href="https://doi.org/10.1038/srep10794" rel="noopener">Sci Rep 5:10794</a>.</li>
     </ul>
   </details>
@@ -110,7 +114,7 @@
 "use strict";
 const E = window.CityACO, $ = (id) => document.getElementById(id);
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const DAY = 864e5;
+const CACHE = 'city-aco-v2';
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -120,6 +124,9 @@ const map = L.map('map', { preferCanvas: true, zoomControl: true });
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
+// The ACO network redraws often; its own canvas keeps that from repainting the base layers.
+map.createPane('aco').style.zIndex = 450;
+const acoRenderer = L.canvas({ pane: 'aco' });
 const groups = { current: L.layerGroup(), future: L.layerGroup(), aco: L.layerGroup(), housing: L.layerGroup() };
 ['current', 'future', 'aco'].forEach((g) => groups[g].addTo(map));
 const layerCtl = L.control.layers(null, {
@@ -146,61 +153,78 @@ setTraffic($('ttKey').value.trim());
 $('ttSave').onclick = () => { const k = $('ttKey').value.trim(); store.set('tomtomKey', k); setTraffic(k); };
 $('ttClear').onclick = () => { $('ttKey').value = ''; store.set('tomtomKey', ''); setTraffic(''); };
 
-/* ---------- data: cache -> Overpass (with retry) -> committed snapshot ---------- */
+/* ---------- data: newer of browser cache and committed snapshot; Overpass only on demand ---------- */
 function status(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+const openCache = () => ('caches' in window ? caches.open(CACHE).catch(() => null) : Promise.resolve(null));
+if ('caches' in window) caches.delete('city-aco-v1').catch(() => {});
+const valid = (c) => c && c.v === 1 && Array.isArray(c.places);
 
-async function loadCity(id) {
-  const key = `overpass-cache/${id}`, q = E.overpassQuery(E.CITIES[id].bbox);
-  let cache = null;
-  try {
-    cache = await caches.open('city-aco-v1');
-    const hit = await cache.match(key);
-    if (hit && Date.now() - Number(hit.headers.get('x-fetched')) < DAY) return { data: await hit.json(), src: 'browser cache' };
-  } catch {}
+async function loadLocal(id) {
+  const [snap, cached] = await Promise.all([
+    fetch(`data/${id}.min.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    openCache().then((c) => c?.match(`snap/${id}`)).then((r) => r?.json()).catch(() => null),
+  ]);
+  const ok = [snap, cached].filter(valid);
+  return ok.sort((a, b) => String(b.osm_base).localeCompare(String(a.osm_base)))[0] || null;
+}
+
+// One request at a time, 60 s each, one retry on overload; the compact form is cached.
+async function fetchOverpass(id, token) {
+  const live = () => token === loadToken;
+  const q = E.overpassQuery(E.CITIES[id].bbox);
   for (const url of ENDPOINTS) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      status(`Fetching ${E.CITIES[id].name} from ${new URL(url).host}${attempt ? ` (retry ${attempt})` : ''}…`);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!live()) return null;
+      status(`Fetching ${E.CITIES[id].name} from ${new URL(url).host}${attempt ? ' (retry)' : ''}…`);
       try {
-        const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }) });
+        const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(60000) });
         if (r.ok) {
-          const data = await r.json();
-          try { await cache?.put(key, new Response(JSON.stringify(data), { headers: { 'x-fetched': String(Date.now()) } })); } catch {}
-          return { data, src: new URL(url).host };
+          const raw = await r.json();
+          const c = E.compact(E.classify(raw.elements), raw.osm3s?.timestamp_osm_base || '');
+          openCache().then((cache) => cache?.put(`snap/${id}`, new Response(JSON.stringify(c)))).catch(() => {});
+          return c;
         }
         if (![429, 502, 503, 504].includes(r.status)) break;
-      } catch { /* network/CORS error: retry */ }
-      await sleep(3000 * (attempt + 1));
+        await sleep((Number(r.headers.get('retry-after')) || 10) * 1000);
+        if (!live()) return null;
+      } catch { break; /* timeout or network error: try the next endpoint */ }
     }
   }
-  const r = await fetch(`data/${id}.json`).catch(() => null);
-  if (r?.ok) return { data: await r.json(), src: 'saved snapshot' };
-  throw new Error('Overpass is unreachable right now and there is no saved snapshot for this city. Try again in a minute.');
+  return null;
 }
 
 /* ---------- drawing ---------- */
 function drawCity(c) {
   Object.values(groups).forEach((g) => g.clearLayers());
   const tip = (f) => esc(f.name || 'unnamed') + (f.status ? ` (${f.status})` : '');
-  c.roads.forEach((f) => L.polyline(f.g, { color: '#8a8f98', weight: 1.5, opacity: 0.7 }).addTo(groups.current));
+  // Roads carry no tooltip, so they are one path instead of thousands.
+  if (c.roads.length) L.polyline(c.roads.map((f) => f.g), { color: '#8a8f98', weight: 1.5, opacity: 0.7, interactive: false }).addTo(groups.current);
   c.rail.forEach((f) => L.polyline(f.g, { color: '#1f5fbf', weight: 3 }).bindTooltip(tip(f)).addTo(groups.current));
   c.roadsFuture.forEach((f) => L.polyline(f.g, { color: '#e8590c', weight: 2, dashArray: f.status === 'proposed' ? '6 6' : null })
     .bindTooltip(tip(f)).addTo(groups.future));
   c.railFuture.forEach((f) => L.polyline(f.g, { color: '#e8590c', weight: 3.5, dashArray: f.status === 'proposed' ? '6 6' : null })
     .bindTooltip(tip(f)).addTo(groups.future));
-  c.housing.forEach((f) => L.polygon(f.g, { stroke: false, fillColor: '#b0479b', fillOpacity: 0.25 }).addTo(groups.housing));
+  if (map.hasLayer(groups.housing)) drawHousing();
 }
+// Housing is built only when its layer is shown: equal-area circles at each residential area.
+function drawHousing() {
+  if (!classified || groups.housing.getLayers().length) return;
+  classified.housing.forEach(([la, lo, a]) => L.circle([la, lo], { radius: Math.sqrt(a * 1e6 / Math.PI), stroke: false,
+    fillColor: '#b0479b', fillOpacity: 0.25, interactive: false }).addTo(groups.housing));
+}
+map.on('overlayadd', (e) => { if (e.layer === groups.housing) drawHousing(); });
 
 function drawACO(model, S, used) {
   groups.aco.clearLayers();
   const maxU = Math.max(1, ...S.map((i) => used?.get(i) || 0));
   for (const i of S) {
     const e = model.edges[i];
-    L.polyline([model.nodes[e.a].p, model.nodes[e.b].p], { color: '#1a7f4b', weight: 2.5 + 4 * (used?.get(i) || 0) / maxU, opacity: 0.85 })
+    L.polyline([model.nodes[e.a].p, model.nodes[e.b].p], { renderer: acoRenderer, color: '#1a7f4b', weight: 2.5 + 4 * (used?.get(i) || 0) / maxU, opacity: 0.85 })
       .addTo(groups.aco);
   }
   const maxW = Math.max(...model.nodes.map((n) => n.w));
-  model.nodes.forEach((n) => L.circleMarker(n.p, { radius: 3 + 7 * Math.sqrt(n.w / maxW), color: '#0f5132', weight: 1, fillColor: '#4cc38a', fillOpacity: 0.9 })
-    .bindTooltip(`${esc(n.name || 'locality')} · ${n.w.toFixed(1)} km² housing`).addTo(groups.aco));
+  model.nodes.forEach((n) => L.circleMarker(n.p, { renderer: acoRenderer, radius: 3 + 7 * Math.sqrt(n.w / maxW), color: '#0f5132', weight: 1, fillColor: '#4cc38a', fillOpacity: 0.9 })
+    .bindTooltip(`${esc(n.name || 'locality')} · ${n.w.toFixed(1)} km² housing${n.j ? ` · ${n.j.toFixed(1)} km² jobs` : ''}`).addTo(groups.aco));
 }
 
 const f2 = (x) => Number.isFinite(x) ? x.toFixed(2) : '–';
@@ -209,84 +233,115 @@ const pm = (xs) => {
   const sd = Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length);
   return xs.length > 1 ? `${f2(m)}±${f2(sd)}` : f2(m);
 };
+const COLS = ['edges', 'TLr', 'MDr', 'FT', 'alpha', 'reach', 'RF', 'FTn'];
 function renderScores(rows) {
   $('scores').innerHTML = rows.map((r) => `<tr class="${r.ref ? 'ref' : ''}"><td>${esc(r.label)}</td>` +
-    ['edges', 'TLr', 'MDr', 'FT', 'alpha', 'reach'].map((k) => `<td>${typeof r[k] === 'string' ? r[k] : k === 'edges' ? (r[k] ?? '–') : f2(r[k])}</td>`).join('') + '</tr>').join('');
+    COLS.map((k) => `<td>${typeof r[k] === 'string' ? r[k] : k === 'edges' ? (r[k] ?? '–') : f2(r[k])}</td>`).join('') + '</tr>').join('');
 }
 
 /* ---------- controls ---------- */
-const sliders = { k: 'kOut', kappa: 'kappaOut', phi: 'phiOut', lambda: 'lambdaOut', iters: 'itOut', seeds: 'seedsOut' };
+const sliders = { k: 'kOut', kappa: 'kappaOut', phi: 'phiOut', lambda: 'lambdaOut', mu: 'muOut', iters: 'itOut', seeds: 'seedsOut' };
 for (const [id, out] of Object.entries(sliders)) {
   const sync = () => { $(out).textContent = $(id).value; };
   $(id).addEventListener('input', sync); sync();
 }
 const val = (id) => Number($(id).value);
 
-let city = null, classified = null, running = false, loadToken = 0;
+let city = null, classified = null, running = false, refreshing = false, loadToken = 0, modelCache = null;
+
+function show(id, c, src) {
+  city = id; classified = c; modelCache = null;
+  drawCity(c);
+  $('asOf').textContent = c.osm_base ? `OSM data as of ${c.osm_base.slice(0, 10)} (${src}).` : `Source: ${src}.`;
+  status(`${E.CITIES[id].name}: ${c.rail.length} rail ways, ${c.railFuture.length + c.roadsFuture.length} future ways, ${c.places.length} localities, ${c.stations.length} stations.`);
+}
 
 async function selectCity(id) {
   const token = ++loadToken;
+  refreshing = false;
   document.querySelectorAll('[data-city]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.city === id)));
   const [s, w, n, e] = E.CITIES[id].bbox;
   map.fitBounds([[s, w], [n, e]]);
-  $('run').disabled = true;
+  $('run').disabled = $('refresh').disabled = true;
+  classified = null;
   Object.values(groups).forEach((g) => g.clearLayers());
   renderScores([]);
-  try {
-    const { data, src } = await loadCity(id);
-    if (token !== loadToken) return;
-    city = id; classified = E.classify(data.elements);
-    drawCity(classified);
-    const c = classified;
-    status(`${E.CITIES[id].name}: ${c.rail.length} rail ways, ${c.railFuture.length + c.roadsFuture.length} future ways, ${c.places.length} localities (from ${src}).`);
-    $('run').disabled = false;
-    runColony();
-  } catch (err) {
-    if (token === loadToken) status(err.message, true);
-  }
+  $('asOf').textContent = '';
+  status(`Loading ${E.CITIES[id].name}…`);
+  let c = await loadLocal(id), src = 'saved snapshot';
+  if (token !== loadToken) return;
+  if (!c) { c = await fetchOverpass(id, token); src = 'Overpass'; }
+  if (token !== loadToken) return;
+  if (!c) return status('No saved data for this city and Overpass is unreachable right now. Try again in a minute.', true);
+  show(id, c, src);
+  $('run').disabled = $('refresh').disabled = false;
+  do await frame(); while (running && token === loadToken); // paint the base map; let an old run stop
+  if (token === loadToken) runColony();
+}
+
+async function refresh() {
+  if (!city || running || refreshing) return;
+  refreshing = true;
+  const id = city, token = loadToken, prev = $('status').textContent;
+  $('refresh').disabled = $('run').disabled = true;
+  const c = await fetchOverpass(id, token);
+  refreshing = false;
+  if (token !== loadToken) return;
+  $('refresh').disabled = $('run').disabled = false;
+  if (!c) return status(`Live refresh unavailable; showing ${$('asOf').textContent || prev}`, true);
+  show(id, c, 'Overpass, now cached in this browser');
+  runColony();
 }
 
 async function runColony() {
-  if (running || !classified) return;
-  running = true; $('run').disabled = true;
+  if (running || refreshing || !classified) return;
+  running = true; $('run').disabled = $('refresh').disabled = true;
   const token = loadToken;
   try {
-    const model = E.buildModel(classified, { k: val('k'), lambda: val('lambda') });
+    const mkey = `${city}|${val('k')}|${val('lambda')}`;
+    if (modelCache?.key !== mkey) modelCache = { key: mkey, model: E.buildModel(classified, { k: val('k'), lambda: val('lambda') }) };
+    const model = modelCache.model;
     const T = val('iters'), runs = [];
     for (let seed = 1; seed <= val('seeds'); seed++) {
-      const aco = new E.NetworkACO(model.nodes, model.edges, { kappa: val('kappa'), phi: val('phi'), seed });
+      const aco = new E.NetworkACO(model.nodes, model.edges, { kappa: val('kappa'), phi: val('phi'), mu: val('mu'), seed });
+      let drawn = null;
       while (aco.iter < T) {
-        for (let i = 0; i < 5 && aco.iter < T; i++) aco.step();
+        const t0 = performance.now();
+        do aco.step(); while (aco.iter < T && performance.now() - t0 < 12);
         if (token !== loadToken) return;
-        drawACO(model, aco.best, aco.bestUsed);
+        if (aco.best !== drawn) { drawACO(model, aco.best, aco.bestUsed); drawn = aco.best; }
         status(`Colony ${seed}/${val('seeds')}: iteration ${aco.iter}/${T}, best J = ${aco.bestJ.toFixed(3)}`);
         await frame();
       }
       runs.push(aco);
     }
+    if (token !== loadToken) return;
     const best = runs.reduce((a, b) => (b.bestJ < a.bestJ ? b : a));
     drawACO(model, best.best, best.bestUsed);
-    const mst = best.mst, n = model.nodes.length;
-    const norm = (S) => E.normalize(E.evaluate(n, model.edges, S), mst);
+    const mst = best.mst;
+    const norm = (S) => E.normalize(best.evaluate(S), mst);
     const acoN = runs.map((r) => E.normalize(r.bestM, mst));
     const col = (k) => pm(acoN.map((x) => x[k]));
+    const lineOnly = (b) => (b ? '' : ' (no station data, line-only)');
     renderScores([
-      { label: 'Current rail', ...norm(model.current) },
-      { label: 'Future rail (+ construction, proposed)', ...norm(model.future) },
-      { label: `ACO (${runs.length} seed${runs.length > 1 ? 's' : ''})`, edges: col('edges'), TLr: col('TLr'), MDr: col('MDr'), FT: col('FT'), alpha: col('alpha'), reach: col('reach') },
+      { label: 'Current rail' + lineOnly(model.stationTest.current), ...norm(model.current) },
+      { label: 'Future rail (+ construction, proposed)' + lineOnly(model.stationTest.future), ...norm(model.future) },
+      { label: `ACO (${runs.length} seed${runs.length > 1 ? 's' : ''})`, ...Object.fromEntries(COLS.map((k) => [k, col(k)])) },
       { label: 'Minimum spanning tree', ...norm(best.mstIdx) },
       ...E.TOKYO.map((t) => ({ ...t, ref: true, alpha: t.FT / t.TLr, reach: 1 })),
     ]);
-    status(`${E.CITIES[city].name}: ${n} localities, ${model.edges.length} candidate links, ${model.edges.filter((e) => e.water).length} cross water.`);
+    const wet = model.edges.filter((e) => e.water).length;
+    status(`${E.CITIES[city].name}: ${model.nodes.length} localities, ${model.edges.length} candidate links, ${wet} cross water (${model.bridges} existing bridge spans credited).`);
   } catch (err) {
     status(err.message, true);
   } finally {
-    running = false; $('run').disabled = !classified;
+    running = false; $('run').disabled = $('refresh').disabled = !classified || refreshing;
   }
 }
 
 document.querySelectorAll('[data-city]').forEach((b) => b.addEventListener('click', () => selectCity(b.dataset.city)));
 $('run').addEventListener('click', runColony);
+$('refresh').addEventListener('click', refresh);
 selectCity('mumbai');
 </script>
 </body>
