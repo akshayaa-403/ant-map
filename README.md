@@ -2,10 +2,10 @@
 
 > Mumbai, Bengaluru and Delhi on one map: the rail network today, the projected future network, and a network designed by Ant Colony Optimization. All three are scored with the metrics from Tero et al. (2010), the slime-mould study of the Tokyo rail network.
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-Visit-brightgreen)](https://akshayaa-403.github.io/anttodo/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Visit-brightgreen)](https://akshayaa-403.github.io/ant-map/)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-**[▶ Try it live](https://akshayaa-403.github.io/anttodo/)**
+**[▶ Try it live](https://akshayaa-403.github.io/ant-map/)**
 
 ---
 
@@ -68,8 +68,8 @@ The paper used a slime mould, not ants. This project borrows three things from i
 No build step. Leaflet loads from a CDN.
 
 ```bash
-git clone https://github.com/akshayaa-403/anttodo.git
-cd anttodo
+git clone https://github.com/akshayaa-403/ant-map.git
+cd ant-map
 python -m http.server 8000   # then open http://localhost:8000
 ```
 
