@@ -58,6 +58,7 @@
     <button data-city="mumbai">Mumbai</button>
     <button data-city="bengaluru">Bengaluru</button>
     <button data-city="delhi">Delhi</button>
+    <button id="allIndia" title="Zoom out to the whole country">All India</button>
   </div>
   <p id="status" role="status" aria-live="polite"></p>
   <p class="note"><span id="asOf"></span> <button id="refresh" disabled title="Query Overpass for the latest OpenStreetMap data">Refresh from OpenStreetMap</button></p>
@@ -92,7 +93,7 @@
   <p class="note">Current and Future rows count a link between two localities when existing (or existing plus planned) rail runs along it and both localities have a station within 2 km (line-only where OSM has no station data). Their MD only covers the pairs that rail connects; see Reach. RF and FTn are not in Tero et al., so Tokyo shows –.</p>
 
   <h2>Live traffic (optional)</h2>
-  <p class="note">Paste a free <a href="https://developer.tomtom.com/" rel="noopener">TomTom</a> API key to add real-time traffic flow. The key is saved only in this browser.</p>
+  <p class="note">Paste a free <a href="https://developer.tomtom.com/" rel="noopener">TomTom</a> API key to add real-time traffic flow and a base map that draws India's boundaries as the Government of India does (OpenStreetMap tiles show them as disputed). The key is saved only in this browser.</p>
   <div class="key"><input id="ttKey" type="password" placeholder="TomTom API key" autocomplete="off" aria-label="TomTom API key"><button id="ttSave">Save</button><button id="ttClear">Clear</button></div>
 
   <details>
@@ -121,7 +122,7 @@ const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
 /* ---------- map ---------- */
 const map = L.map('map', { preferCanvas: true, zoomControl: true });
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
 // The ACO network redraws often; its own canvas keeps that from repainting the base layers.
@@ -129,7 +130,7 @@ map.createPane('aco').style.zIndex = 450;
 const acoRenderer = L.canvas({ pane: 'aco' });
 const groups = { current: L.layerGroup(), future: L.layerGroup(), aco: L.layerGroup(), housing: L.layerGroup() };
 ['current', 'future', 'aco'].forEach((g) => groups[g].addTo(map));
-const layerCtl = L.control.layers(null, {
+const layerCtl = L.control.layers({ OpenStreetMap: osm }, {
   'Current map': groups.current,
   'Projected future': groups.future,
   'ACO-optimised': groups.aco,
@@ -137,10 +138,16 @@ const layerCtl = L.control.layers(null, {
 }, { collapsed: false }).addTo(map);
 
 /* ---------- traffic (optional key) ---------- */
-let traffic = null;
+let traffic = null, ttBase = null;
 function setTraffic(key) {
   if (traffic) { layerCtl.removeLayer(traffic); map.removeLayer(traffic); traffic = null; }
+  if (ttBase) { layerCtl.removeLayer(ttBase); map.removeLayer(ttBase); ttBase = null; osm.addTo(map); }
   if (!key) return;
+  // view=IN draws boundaries as the Government of India depicts them (OSM tiles do not).
+  ttBase = L.tileLayer(`https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&view=IN&tileSize=256`,
+    { maxZoom: 18, attribution: '&copy; TomTom' });
+  layerCtl.addBaseLayer(ttBase, 'TomTom (India view)');
+  map.removeLayer(osm); ttBase.addTo(map);
   traffic = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256`,
     { maxZoom: 18, opacity: 0.8, attribution: 'Traffic &copy; TomTom' });
   layerCtl.addOverlay(traffic, 'Live traffic (TomTom)');
@@ -342,6 +349,7 @@ async function runColony() {
 document.querySelectorAll('[data-city]').forEach((b) => b.addEventListener('click', () => selectCity(b.dataset.city)));
 $('run').addEventListener('click', runColony);
 $('refresh').addEventListener('click', refresh);
+$('allIndia').addEventListener('click', () => map.fitBounds([[6.7, 68.1], [37.1, 97.4]]));
 selectCity('mumbai');
 </script>
 </body>

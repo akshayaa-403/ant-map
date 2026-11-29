@@ -20,6 +20,7 @@ All three layers can be shown at once. The layer control on the map turns each o
 | **ACO-optimised** | A network between localities designed by a MAX-MIN Ant System | Computed in your browser |
 | Housing | Residential land, drawn as equal-area circles; built only when you turn the layer on | OpenStreetMap |
 | Live traffic | Real-time traffic flow, only if you paste a TomTom key | TomTom traffic tiles; the key stays in your browser |
+| India-view base map | With a TomTom key, the base map shows India's boundaries as the Government of India depicts them, including PoK and Aksai Chin. Without a key it falls back to OpenStreetMap, which marks them as disputed | TomTom raster tiles with `view=IN` |
 
 ## The paper, and what is borrowed from it
 
