@@ -58,7 +58,6 @@
     <button data-city="mumbai">Mumbai</button>
     <button data-city="bengaluru">Bengaluru</button>
     <button data-city="delhi">Delhi</button>
-    <button id="allIndia" title="Zoom out to the whole country">All India</button>
   </div>
   <p id="status" role="status" aria-live="polite"></p>
   <p class="note"><span id="asOf"></span> <button id="refresh" disabled title="Query Overpass for the latest OpenStreetMap data">Refresh from OpenStreetMap</button></p>
@@ -121,7 +120,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
 /* ---------- map ---------- */
-const map = L.map('map', { preferCanvas: true, zoomControl: true });
+const map = L.map('map', { preferCanvas: true, zoomControl: true, maxBoundsViscosity: 1 });
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
@@ -268,7 +267,10 @@ async function selectCity(id) {
   refreshing = false;
   document.querySelectorAll('[data-city]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.city === id)));
   const [s, w, n, e] = E.CITIES[id].bbox;
-  map.fitBounds([[s, w], [n, e]]);
+  // Lock the view to the city's data extent (the Overpass bbox the roads are clipped to).
+  const b = L.latLngBounds([[s, w], [n, e]]);
+  map.setMaxBounds(null).setMinZoom(0).fitBounds(b, { animate: false });
+  map.setMinZoom(map.getZoom()).setMaxBounds(b.pad(0.05));
   $('run').disabled = $('refresh').disabled = true;
   classified = null;
   Object.values(groups).forEach((g) => g.clearLayers());
@@ -349,7 +351,6 @@ async function runColony() {
 document.querySelectorAll('[data-city]').forEach((b) => b.addEventListener('click', () => selectCity(b.dataset.city)));
 $('run').addEventListener('click', runColony);
 $('refresh').addEventListener('click', refresh);
-$('allIndia').addEventListener('click', () => map.fitBounds([[6.7, 68.1], [37.1, 97.4]]));
 selectCity('mumbai');
 </script>
 </body>
